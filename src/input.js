@@ -1,5 +1,5 @@
-// Pointer handling for swipes. One pointer at a time; fast moves are
-// subdivided so the stroke never skips over a piece.
+// Pointer handling for pull gestures. One pointer at a time; fast moves are
+// subdivided so the preview follows the finger smoothly.
 
 const SAMPLE_PX = 9;
 

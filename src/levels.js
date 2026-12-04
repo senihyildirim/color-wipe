@@ -1,7 +1,8 @@
 // The three demo levels. Each one is generated deterministically from its seed
 // (see generator.js). Seeds and move limits were picked with the bot in sim.js
-// (open the game with ?sim=1): perfect play needs 6 / 15 / 35 swipes, so the
-// limits leave 6 / 5 / 5 spare moves.
+// (open the game with ?sim=1): pulling toward the side that frees the most
+// pieces every time needs 6 / 30 / 42 pulls, so the limits leave 4 / 1 / 8
+// spare moves.
 //
 // goals[].layers is the inclusive range of layers (0 = top) the goal pieces sit in.
 
@@ -20,7 +21,7 @@ export const LEVELS = [
       { kind: 'car', color: 'red', count: 4, layers: [0, 1] },
       { kind: 'cyl', color: 'cyan', count: 5, layers: [0, 1] },
     ],
-    moves: 12,
+    moves: 10,
     reward: 50,
   },
   {
@@ -36,7 +37,7 @@ export const LEVELS = [
       { kind: 'car', color: 'red', count: 6, layers: [0, 3] },
       { kind: 'block', color: 'yellow', count: 4, layers: [0, 3] },
     ],
-    moves: 20,
+    moves: 31,
     reward: 100,
   },
   {
@@ -53,7 +54,7 @@ export const LEVELS = [
       { kind: 'block', color: 'green', count: 6, layers: [2, 6] },
       { kind: 'car', color: 'yellow', count: 5, layers: [3, 6] },
     ],
-    moves: 40,
+    moves: 50,
     reward: 200,
   },
 ];

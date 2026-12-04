@@ -1,8 +1,9 @@
 # Color Wipe
 
-A small HTML5 puzzle demo. Swipe across every exposed piece of the magnet's
-color to pull them out of the tower together. Clear the goals before you run
-out of moves.
+A small HTML5 puzzle demo. Swipe toward one side of the tower to pull every
+exposed piece of the magnet's color that way. Pieces with a free lane slide out
+of that side together; the ones with something in the way stay stuck. Clear the
+goals before you run out of moves.
 
 **Play:** https://senihyildirim.github.io/color-wipe/
 
@@ -22,7 +23,7 @@ Then open http://localhost:8765.
 ## Handy URLs
 
 - `?level=1` … `?level=3` starts a level directly.
-- `?sim=1` runs the level-tuning bot and prints how many swipes each level needs.
+- `?sim=1` runs the level-tuning bot and prints how many pulls each level needs.
 
 ## Credits
 

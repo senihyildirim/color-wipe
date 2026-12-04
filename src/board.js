@@ -1,8 +1,15 @@
 // Pure game state for one level. No rendering, no DOM: the scene and the
 // simulation bot both drive this class.
 
-import { LAYER_H } from './config.js';
 import { mulberry32 } from './generator.js';
+
+// The four pull directions as [dx, dz] on the grid.
+export const DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
 
 export class Board {
   constructor(level, options = {}) {
@@ -59,11 +66,73 @@ export class Board {
     return this.goals.findIndex((g) => g.left > 0 && g.kind === piece.kind && g.color === piece.color);
   }
 
+  // What a pull of `color` toward `dir` ([dx, dz]) does. Every exposed piece of
+  // the colour gets the same push. A piece leaves when each of its cells has a
+  // free lane to the edge of its layer; pieces of the same colour that leave
+  // too do not count as obstacles, because they move out together.
+  pull(dir, color = this.current) {
+    const [dx, dz] = dir;
+    const pushed = this.exposedPieces().filter((p) => p.color === color);
+    const moving = new Set(pushed.map((p) => p.id));
+    const blocked = (p) => {
+      for (const [cx, cz] of p.cells) {
+        for (let x = cx + dx, z = cz + dz; x >= 0 && x < this.size && z >= 0 && z < this.size; x += dx, z += dz) {
+          const id = this.occ[this.index(p.layer, x, z)];
+          if (id >= 0 && id !== p.id && !moving.has(id)) return true;
+        }
+      }
+      return false;
+    };
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const p of pushed) {
+        if (moving.has(p.id) && blocked(p)) {
+          moving.delete(p.id);
+          changed = true;
+        }
+      }
+    }
+    return { exits: pushed.filter((p) => moving.has(p.id)), stuck: pushed.filter((p) => !moving.has(p.id)) };
+  }
+
+  // Cells the piece has to travel before it is clear of the tower.
+  exitDistance(piece, dir) {
+    const [dx, dz] = dir;
+    let far = 0;
+    for (const [x, z] of piece.cells) {
+      const d = dx > 0 ? this.size - x : dx < 0 ? x + 1 : dz > 0 ? this.size - z : z + 1;
+      far = Math.max(far, d);
+    }
+    return far;
+  }
+
+  // Pieces of `color` that some pull would free right now.
+  pullable(color = this.current) {
+    const ids = new Set();
+    for (const dir of DIRS) for (const p of this.pull(dir, color).exits) ids.add(p.id);
+    return this.pieces.filter((p) => ids.has(p.id));
+  }
+
+  // The direction that frees the most pieces of `color`.
+  bestDir(color = this.current) {
+    let best = null;
+    let most = 0;
+    for (const dir of DIRS) {
+      const n = this.pull(dir, color).exits.length;
+      if (n > most) {
+        most = n;
+        best = dir;
+      }
+    }
+    return best;
+  }
+
   colorWeights() {
     const weights = new Map();
     for (const color of this.level.colors) weights.set(color, 0);
     const top = this.topLayer();
-    for (const p of this.exposedPieces()) {
+    const free = this.level.colors.flatMap((color) => this.pullable(color));
+    for (const p of free) {
       // Pieces near the top count most, so the tower is peeled roughly layer by
       // layer instead of asking for a piece at the bottom of a deep hole.
       const depth = p.layer - top;
@@ -89,8 +158,9 @@ export class Board {
     return null;
   }
 
-  // The magnet colour always has at least one exposed piece. `next` is chosen
-  // among colours exposed right now, which a swipe of another colour cannot remove.
+  // The magnet colour always has at least one piece that some pull frees.
+  // `next` is chosen among colours that are free right now; pulling another
+  // colour out only opens more lanes, so it stays free.
   advanceColor() {
     const weights = this.colorWeights();
     if (weights.size === 0) {
@@ -105,21 +175,14 @@ export class Board {
     this.next = this.pickColor(weights, color);
   }
 
-  canCollect(piece) {
-    return this.state === 'playing' && piece.alive && piece.color === this.current && this.isExposed(piece);
-  }
-
-  applySwipe(ids) {
+  // Pulls the magnet colour toward `dir`. A pull that frees nothing costs no move.
+  applyPull(dir) {
     if (this.state !== 'playing') return null;
-    const removed = [];
-    for (const id of new Set(ids)) {
-      const p = this.pieces[id];
-      if (p && this.canCollect(p)) removed.push(p);
-    }
-    if (removed.length === 0) return { removed, goalHits: [], state: this.state };
-
     const color = this.current;
+    const { exits: removed, stuck } = this.pull(dir, color);
     const goalHits = [];
+    if (removed.length === 0) return { removed, stuck, goalHits, color, dir, state: this.state, topLayer: this.topLayer() };
+
     for (const p of removed) {
       p.alive = false;
       for (const [x, z] of p.cells) this.occ[this.index(p.layer, x, z)] = -1;
@@ -136,39 +199,6 @@ export class Board {
     else if (this.movesLeft <= 0) this.state = 'lost';
     else this.advanceColor();
 
-    return { removed, goalHits, color, state: this.state, topLayer: this.topLayer() };
-  }
-
-  // First piece hit by a ray given in tower-local space, where the tower spans
-  // x,z in [-size/2, size/2] and layer L spans y in [-(L+1)*LAYER_H, -L*LAYER_H].
-  raycast(ox, oy, oz, dx, dy, dz) {
-    const half = this.size / 2;
-    const min = [-half, -this.layerCount * LAYER_H, -half];
-    const max = [half, 0, half];
-    const o = [ox, oy, oz];
-    const d = [dx, dy, dz];
-    let t0 = 0;
-    let t1 = Infinity;
-    for (let i = 0; i < 3; i++) {
-      if (Math.abs(d[i]) < 1e-9) {
-        if (o[i] < min[i] || o[i] > max[i]) return null;
-        continue;
-      }
-      let a = (min[i] - o[i]) / d[i];
-      let b = (max[i] - o[i]) / d[i];
-      if (a > b) [a, b] = [b, a];
-      t0 = Math.max(t0, a);
-      t1 = Math.min(t1, b);
-      if (t0 > t1) return null;
-    }
-    const step = 0.03;
-    for (let t = t0 + 1e-4; t <= t1; t += step) {
-      const x = Math.floor(ox + dx * t + half);
-      const z = Math.floor(oz + dz * t + half);
-      const layer = Math.floor(-(oy + dy * t) / LAYER_H);
-      const piece = this.pieceAt(layer, x, z);
-      if (piece) return piece;
-    }
-    return null;
+    return { removed, stuck, goalHits, color, dir, state: this.state, topLayer: this.topLayer() };
   }
 }

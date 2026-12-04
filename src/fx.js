@@ -1,5 +1,5 @@
-// 2D overlay effects drawn above the 3D canvas: the neon swipe trail,
-// small sparkles when a piece sticks to the magnet, and win confetti.
+// 2D overlay effects drawn above the 3D canvas: the pull arrow, the gust of
+// wind that follows a pull, and win confetti.
 
 import { COLORS } from './config.js';
 
@@ -11,10 +11,10 @@ export class Fx {
     this.height = 640;
     this.dpr = 1;
     this.color = '#17d2ea';
-    this.points = [];
+    this.arrow = null;
     this.drawing = false;
     this.trailAlpha = 0;
-    this.sparks = [];
+    this.streaks = [];
     this.confettiBits = [];
   }
 
@@ -35,40 +35,40 @@ export class Fx {
     this.color = css;
   }
 
-  strokeStart(clientX, clientY) {
-    this.points = [this.local(clientX, clientY)];
+  // The pull arrow: from where the finger went down, `length` px along `unit`.
+  pullStart(clientX, clientY) {
+    this.arrow = { ...this.local(clientX, clientY), ux: 0, uy: 0, length: 0 };
     this.drawing = true;
     this.trailAlpha = 1;
   }
 
-  strokeMove(clientX, clientY) {
+  pullMove(unit, length) {
     if (!this.drawing) return;
-    const p = this.local(clientX, clientY);
-    const last = this.points[this.points.length - 1];
-    if (Math.hypot(p.x - last.x, p.y - last.y) < 2) return;
-    this.points.push(p);
-    if (this.points.length > 600) this.points.shift();
+    this.arrow.ux = unit.x;
+    this.arrow.uy = unit.y;
+    this.arrow.length = length;
   }
 
-  strokeEnd() {
+  pullEnd() {
     this.drawing = false;
   }
 
-  burst(clientX, clientY, css) {
+  // A gust of wind streaks blowing across the tower toward `unit`.
+  gust(clientX, clientY, unit, radius, css) {
     const { x, y } = this.local(clientX, clientY);
-    const unit = this.width / 36;
-    for (let i = 0; i < 9; i++) {
-      const angle = (i / 9) * Math.PI * 2 + Math.random() * 0.5;
-      const speed = unit * (6 + Math.random() * 7);
-      this.sparks.push({
-        x,
-        y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        life: 0,
-        ttl: 0.35 + Math.random() * 0.15,
-        size: unit * (0.25 + Math.random() * 0.3),
-        css,
+    for (let i = 0; i < 26; i++) {
+      const across = (Math.random() * 2 - 1) * radius;
+      const along = (Math.random() * 1.2 - 1.3) * radius;
+      this.streaks.push({
+        x: x + unit.x * along - unit.y * across,
+        y: y + unit.y * along + unit.x * across,
+        ux: unit.x,
+        uy: unit.y,
+        speed: radius * (3.2 + Math.random() * 2.4),
+        length: radius * (0.25 + Math.random() * 0.45),
+        life: -Math.random() * 0.12,
+        ttl: 0.3 + Math.random() * 0.22,
+        css: i % 3 === 0 ? css : '#ffffff',
       });
     }
   }
@@ -95,27 +95,10 @@ export class Fx {
   }
 
   clear() {
-    this.points = [];
-    this.sparks = [];
+    this.arrow = null;
+    this.streaks = [];
     this.confettiBits = [];
     this.drawing = false;
-  }
-
-  tracePath(ctx) {
-    const pts = this.points;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    if (pts.length === 1) {
-      ctx.lineTo(pts[0].x + 0.01, pts[0].y);
-      return;
-    }
-    for (let i = 1; i < pts.length - 1; i++) {
-      const mx = (pts[i].x + pts[i + 1].x) / 2;
-      const my = (pts[i].y + pts[i + 1].y) / 2;
-      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-    }
-    const end = pts[pts.length - 1];
-    ctx.lineTo(end.x, end.y);
   }
 
   update(dt) {
@@ -125,10 +108,27 @@ export class Fx {
     const unit = this.width / 36;
 
     if (!this.drawing && this.trailAlpha > 0) {
-      this.trailAlpha = Math.max(0, this.trailAlpha - dt / 0.28);
-      if (this.trailAlpha === 0) this.points = [];
+      this.trailAlpha = Math.max(0, this.trailAlpha - dt / 0.2);
+      if (this.trailAlpha === 0) this.arrow = null;
     }
-    if (this.points.length && this.trailAlpha > 0) {
+    const arrow = this.arrow;
+    if (arrow && arrow.length > unit && this.trailAlpha > 0) {
+      const head = unit * 1.7;
+      const wing = head * 0.75;
+      const tipX = arrow.x + arrow.ux * arrow.length;
+      const tipY = arrow.y + arrow.uy * arrow.length;
+      const neckX = tipX - arrow.ux * head;
+      const neckY = tipY - arrow.uy * head;
+      const draw = (width) => {
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(arrow.x, arrow.y);
+        ctx.lineTo(tipX, tipY);
+        ctx.moveTo(neckX - arrow.uy * wing, neckY + arrow.ux * wing);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(neckX + arrow.uy * wing, neckY - arrow.ux * wing);
+        ctx.stroke();
+      };
       ctx.save();
       ctx.globalAlpha = this.trailAlpha;
       ctx.lineCap = 'round';
@@ -136,35 +136,27 @@ export class Fx {
       ctx.shadowColor = this.color;
       ctx.shadowBlur = unit * 1.6;
       ctx.strokeStyle = this.color;
-      ctx.lineWidth = unit * 1.05;
-      this.tracePath(ctx);
-      ctx.stroke();
-      ctx.stroke();
+      draw(unit * 1.05);
       ctx.shadowBlur = 0;
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.lineWidth = unit * 0.36;
-      this.tracePath(ctx);
-      ctx.stroke();
+      draw(unit * 0.36);
       ctx.restore();
     }
 
-    if (this.sparks.length) {
-      this.sparks = this.sparks.filter((s) => (s.life += dt) < s.ttl);
-      for (const s of this.sparks) {
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        s.vx *= 0.9;
-        s.vy *= 0.9;
-        const k = 1 - s.life / s.ttl;
-        ctx.globalAlpha = k;
-        ctx.fillStyle = s.css;
+    if (this.streaks.length) {
+      this.streaks = this.streaks.filter((w) => (w.life += dt) < w.ttl);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = unit * 0.28;
+      for (const w of this.streaks) {
+        if (w.life < 0) continue;
+        w.x += w.ux * w.speed * dt;
+        w.y += w.uy * w.speed * dt;
+        ctx.globalAlpha = Math.sin((w.life / w.ttl) * Math.PI) * 0.8;
+        ctx.strokeStyle = w.css;
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.size * (0.5 + k), 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.size * 0.4 * k, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(w.x - w.ux * w.length, w.y - w.uy * w.length);
+        ctx.lineTo(w.x, w.y);
+        ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }

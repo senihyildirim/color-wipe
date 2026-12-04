@@ -1,7 +1,7 @@
 // Color Wipe: boot and game flow (menu -> level -> win / fail).
 
 import { Sfx } from './audio.js';
-import { Board } from './board.js';
+import { Board, DIRS } from './board.js';
 import { COLORS, COLOR_LABELS, START_COINS, STORAGE_KEY } from './config.js';
 import { Fx } from './fx.js';
 import { generateLevel } from './generator.js';
@@ -10,8 +10,11 @@ import { SwipeInput } from './input.js';
 import { LEVELS } from './levels.js';
 import { GameScene } from './scene.js';
 
-const IDLE_HINT_DELAY = 4.5; // seconds without a catch before the first hint
+const IDLE_HINT_DELAY = 4.5; // seconds without a pull before the first hint
 const IDLE_HINT_REPEAT = 3;
+const DEAD_ZONE = 0.2; // drag shorter than this share of a cell shows nothing
+const COMMIT = 0.5; // drag at least this share of a cell to pull on release
+const FULL_PULL = 1.4; // drag this many cells for the full preview
 
 function loadSave() {
   const fallback = { coins: START_COINS, done: {}, sound: true };
@@ -115,8 +118,6 @@ class Game {
     if (paused) {
       this.stroke = null;
       this.input.abort();
-      this.fx.strokeEnd();
-      this.scene.dropAttached();
       this.hud.showSettings(this.save.sound);
     } else {
       this.idle = 0;
@@ -173,24 +174,31 @@ class Game {
   showTutorial() {
     if (this.tutorial <= 0 || this.state !== 'playing') return;
     const color = this.board.current;
-    const points = this.board
-      .exposedPieces()
-      .filter((p) => p.color === color)
-      .map((p) => this.scene.pieceClientPos(p.id))
-      .filter(Boolean);
+    const dir = this.board.bestDir();
+    if (!dir) return;
     const label = `<b style="color:${COLORS[color]}">${COLOR_LABELS[color]}</b>`;
-    this.hud.showHint(this.tutorial === 2 ? `Swipe across every ${label} piece!` : `New color! Now swipe ${label}.`);
-    this.hud.setHandPath(points);
+    this.hud.showHint(
+      this.tutorial === 2 ? `Swipe to pull ${label} out of the open side!` : `New color! Pull ${label} toward a free side.`,
+    );
+    // The hand drags across the tower toward the side that frees the most.
+    const step = this.scene.dirOnScreen(dir);
+    const mid = this.scene.towerClientPos();
+    const reach = this.board.size * 0.45;
+    this.hud.setHandPath([
+      { x: mid.x - step.x * reach * 0.5, y: mid.y - step.y * reach * 0.5 },
+      { x: mid.x + step.x * reach, y: mid.y + step.y * reach },
+    ]);
   }
 
-  // After a few seconds without a catch, the catchable pieces hop so the
-  // player is never stuck hunting for the last one.
+  // After a few seconds without a pull, the pieces that can leave hop toward
+  // their open side so the player is never stuck hunting for a direction.
   updateIdleHint(dt) {
     if (this.state !== 'playing' || this.stroke || this.paused) return;
     this.idle += dt;
     if (this.idle < IDLE_HINT_DELAY) return;
     this.idle = IDLE_HINT_DELAY - IDLE_HINT_REPEAT;
-    for (const { piece } of this.magnetTargets()) this.scene.nudge(piece.id);
+    const dir = this.board.bestDir();
+    if (dir) for (const piece of this.board.pull(dir).exits) this.scene.nudge(piece.id, dir);
   }
 
   toggleSound() {
@@ -201,84 +209,94 @@ class Game {
     this.sfx.click();
   }
 
-  // ---------------------------------------------------------------- swipes --
-
-  // Pieces the magnet can catch right now, with where they appear on screen.
-  magnetTargets() {
-    return this.board
-      .exposedPieces()
-      .filter((p) => p.color === this.board.current)
-      .map((p) => ({ piece: p, pos: this.scene.pieceClientPos(p.id) }))
-      .filter((t) => t.pos);
-  }
+  // ----------------------------------------------------------------- pulls --
 
   onStart(x, y) {
-    this.stroke = {
-      ids: [],
-      seen: new Set(),
-      rejected: new Set(),
-      targets: this.magnetTargets(),
-      radius: this.scene.magnetRadius(),
-    };
+    // How each grid direction looks on screen, so a drag can be matched to one.
+    const axes = DIRS.map((dir) => {
+      const step = this.scene.dirOnScreen(dir);
+      const cell = Math.hypot(step.x, step.y);
+      return { dir, cell, unit: { x: step.x / cell, y: step.y / cell } };
+    });
+    this.stroke = { x, y, axes, axis: null, length: 0, result: null };
     this.idle = 0;
-    this.fx.strokeStart(x, y);
+    this.fx.pullStart(x, y);
     this.hud.setHandPath(null);
-  }
-
-  collect(piece, pos) {
-    const stroke = this.stroke;
-    stroke.seen.add(piece.id);
-    stroke.ids.push(piece.id);
-    this.scene.attach(piece.id);
-    this.sfx.pop(stroke.ids.length - 1);
-    if (pos) this.fx.burst(pos.x, pos.y, COLORS[piece.color]);
   }
 
   onPoint(x, y) {
     const stroke = this.stroke;
     if (!stroke || this.state !== 'playing') return;
-    this.fx.strokeMove(x, y);
+    const dx = x - stroke.x;
+    const dy = y - stroke.y;
 
-    // What the finger is directly on.
-    const piece = this.scene.pick(x, y);
-    if (piece && !stroke.seen.has(piece.id)) {
-      if (this.board.canCollect(piece)) {
-        this.collect(piece, this.scene.pieceClientPos(piece.id));
-      } else if (this.board.isExposed(piece) && !stroke.rejected.has(piece.id)) {
-        stroke.rejected.add(piece.id);
-        this.scene.reject(piece.id);
+    // The drag pulls along whichever grid direction it points down the most.
+    let axis = stroke.axes[0];
+    let length = -Infinity;
+    for (const candidate of stroke.axes) {
+      const along = dx * candidate.unit.x + dy * candidate.unit.y;
+      if (along > length) {
+        length = along;
+        axis = candidate;
       }
     }
-
-    // The magnet also pulls matching pieces the finger passes close to, which
-    // is what makes pieces at the bottom of a hole catchable.
-    for (const target of stroke.targets) {
-      if (stroke.seen.has(target.piece.id)) continue;
-      if (Math.hypot(target.pos.x - x, target.pos.y - y) <= stroke.radius) this.collect(target.piece, target.pos);
+    if (length < axis.cell * DEAD_ZONE) {
+      stroke.axis = null;
+      stroke.length = 0;
+      this.scene.setPull(null);
+      this.fx.pullMove({ x: 0, y: 0 }, 0);
+      return;
     }
+    if (axis !== stroke.axis) {
+      stroke.axis = axis;
+      stroke.result = this.board.pull(axis.dir);
+    }
+    stroke.length = length;
+    this.scene.setPull(stroke.result, axis.dir, Math.min(1, length / (axis.cell * FULL_PULL)));
+    this.fx.pullMove(axis.unit, length);
   }
 
   onEnd() {
     const stroke = this.stroke;
     this.stroke = null;
-    this.fx.strokeEnd();
-    if (!stroke || this.state !== 'playing') return;
+    this.fx.pullEnd();
+    if (!stroke || this.state !== 'playing') {
+      this.scene.setPull(null);
+      return;
+    }
+    const axis = stroke.axis;
+    if (!axis || stroke.length < axis.cell * COMMIT) {
+      // Too short to count as a pull: everything settles back.
+      this.scene.setPull(null);
+      if (this.tutorial > 0) this.showTutorial();
+      return;
+    }
+    this.pull(axis.dir);
+  }
 
-    if (!stroke.ids.length) {
-      // Nothing caught: no move is spent, just point at the magnet colour.
-      if (stroke.rejected.size) {
-        this.sfx.thud();
-        this.hud.setMagnet(this.board.current, this.board.next);
-      }
+  // Blows the magnet colour toward `dir`: free pieces leave, the rest jolt.
+  pull(dir) {
+    const board = this.board;
+    const result = board.applyPull(dir);
+    this.idle = 0;
+
+    const step = this.scene.dirOnScreen(dir);
+    const cell = Math.hypot(step.x, step.y);
+    const mid = this.scene.towerClientPos();
+    this.fx.gust(mid.x, mid.y, { x: step.x / cell, y: step.y / cell }, cell * board.size * 0.75, COLORS[result.color]);
+    for (const piece of result.stuck) this.scene.bump(piece.id, dir);
+
+    if (!result.removed.length) {
+      // Everything is stuck that way: no move is spent.
+      this.scene.setPull(null);
+      this.sfx.thud();
       if (this.tutorial > 0) this.showTutorial();
       return;
     }
 
-    const board = this.board;
-    const result = board.applySwipe(stroke.ids);
     this.state = 'resolving';
-    this.idle = 0;
     this.sfx.whoosh();
+    this.sfx.pop(result.removed.length - 1);
     this.hud.setMoves(board.movesLeft, true);
     if (this.tutorial > 0) {
       this.tutorial -= 1;
@@ -294,11 +312,12 @@ class Game {
         this.sfx.ding();
       },
     );
+    this.scene.setPull(null);
     this.scene.refreshExposure();
     this.scene.setTopLayer(result.topLayer);
 
     if (result.state === 'playing') {
-      this.scene.after(0.26, () => {
+      this.scene.after(0.3, () => {
         this.setMagnet();
         this.state = 'playing';
       });
@@ -331,17 +350,13 @@ class Game {
     this.hud.showFail(this.board.goals.reduce((sum, g) => sum + g.left, 0));
   }
 
-  // Debug helper: plays one perfect swipe through the normal code path.
-  autoSwipe() {
+  // Debug helper: plays the pull that frees the most pieces.
+  autoPull() {
     if (this.state !== 'playing') return 0;
-    const ids = this.board
-      .exposedPieces()
-      .filter((p) => p.color === this.board.current)
-      .map((p) => p.id);
-    this.stroke = { ids, seen: new Set(ids), rejected: new Set(), targets: [], radius: 0 };
-    for (const id of ids) this.scene.attach(id);
-    this.onEnd();
-    return ids.length;
+    const dir = this.board.bestDir();
+    const count = this.board.pull(dir).exits.length;
+    this.pull(dir);
+    return count;
   }
 }
 

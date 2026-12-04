@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/RoundedBoxGeometry.js';
 import { LAYER_H } from './config.js';
-import { PIECE_H, createPieceObject, iconPiece, setEnvironmentMap } from './models.js';
+import { createPieceObject, iconPiece, setEnvironmentMap } from './models.js';
 
 const YAW = THREE.MathUtils.degToRad(28);
 const PITCH = THREE.MathUtils.degToRad(52);
@@ -14,6 +14,13 @@ const TOP_FACE_HEIGHT = 0.4; // at most this share of the frame height
 const VIEW_SHIFT = 0.065; // tower sits a little below the centre, under the HUD
 const MENU_FACE_WIDTH = 0.6;
 const MENU_VIEW_SHIFT = -0.055;
+
+const PULL_PREVIEW = 0.42; // cells a freed piece slides while the finger is still down
+const STUCK_PREVIEW = 0.07; // a stuck piece only strains this far
+const PULL_FOLLOW = 24; // how quickly pieces follow the finger, per second
+const EXIT_MARGIN = 0.35; // cells past the edge before a piece lets go
+const SLIDE_TIME = 0.4; // seconds for a piece that crosses the whole layer
+const FALL_G = 30; // world units / s^2 once a piece is off the tower
 
 export const ease = {
   linear: (t) => t,
@@ -52,6 +59,7 @@ export class GameScene {
     this.scene.add(this.tower);
     this.pedestal = null;
     this.views = new Map();
+    this.pulled = new Set(); // pieces currently shifted by the pull preview
     this.board = null;
     this.tweens = [];
     this.attract = false;
@@ -124,6 +132,7 @@ export class GameScene {
       view.obj.dispose();
     }
     this.views.clear();
+    this.pulled = new Set();
     if (this.pedestal) {
       this.pedestal.removeFromParent();
       this.pedestal.traverse((o) => {
@@ -161,7 +170,8 @@ export class GameScene {
         yaw: obj.group.rotation.y,
         fade,
         fadeTarget: fade,
-        attached: false,
+        off: new THREE.Vector3(), // sideways shift from being pulled
+        offTarget: new THREE.Vector3(),
         gone: false,
       });
     }
@@ -249,170 +259,154 @@ export class GameScene {
 
   // ----------------------------------------------------- piece feedback ----
 
-  attach(id) {
-    const view = this.views.get(id);
-    if (!view || view.gone || view.attached) return;
-    view.attached = true;
-    const g = view.group;
-    const y0 = g.position.y;
-    this.tween({
-      key: `pos:${id}`,
-      dur: 0.2,
-      ease: ease.outBack,
-      update: (k) => {
-        g.position.y = lerp(y0, view.home.y + 0.3, k);
-        g.scale.setScalar(1 + 0.07 * k);
-        view.obj.setGlow(0.22 * Math.min(1, k));
-      },
-    });
-  }
-
-  // Puts back pieces that were caught by a stroke that got cancelled.
-  dropAttached() {
-    for (const view of this.views.values()) {
-      if (!view.attached || view.gone) continue;
-      view.attached = false;
-      const g = view.group;
-      const y0 = g.position.y;
-      const s0 = g.scale.x;
-      this.tween({
-        key: `pos:${view.piece.id}`,
-        dur: 0.18,
-        ease: ease.outCubic,
-        update: (k) => {
-          g.position.y = lerp(y0, view.home.y, k);
-          g.scale.setScalar(lerp(s0, 1, k));
-          view.obj.setGlow(0.22 * (1 - k));
-        },
-      });
+  // Live preview while the finger drags: pieces that will leave slide toward
+  // `dir` by `amount` (0..1) of the preview travel, stuck ones barely strain.
+  // Pass a null result to let everything settle back.
+  setPull(result, dir = null, amount = 0) {
+    const next = new Map();
+    if (result && dir) {
+      for (const p of result.exits) next.set(p.id, PULL_PREVIEW * amount);
+      for (const p of result.stuck) next.set(p.id, STUCK_PREVIEW * amount);
     }
+    for (const id of this.pulled) {
+      if (next.has(id)) continue;
+      const view = this.views.get(id);
+      if (!view || view.gone) continue;
+      view.offTarget.set(0, 0, 0);
+      view.obj.setGlow(0);
+    }
+    for (const [id, shift] of next) {
+      const view = this.views.get(id);
+      if (!view || view.gone) continue;
+      view.offTarget.set(dir[0] * shift, 0, dir[1] * shift);
+      view.obj.setGlow(shift > STUCK_PREVIEW ? 0.22 * amount : 0);
+    }
+    this.pulled = new Set(next.keys());
   }
 
-  reject(id) {
+  // A stuck piece jolts against whatever holds it and springs back.
+  bump(id, dir) {
     const view = this.views.get(id);
-    if (!view || view.gone || view.attached) return;
+    if (!view || view.gone) return;
     const g = view.group;
     this.tween({
       key: `pos:${id}`,
-      dur: 0.32,
+      dur: 0.36,
       update: (k) => {
-        const wobble = Math.sin(k * Math.PI * 4) * (1 - k);
-        g.rotation.y = view.yaw + wobble * 0.14;
-        g.position.y = view.home.y - Math.sin(k * Math.PI) * 0.04;
+        const jolt = Math.sin(k * Math.PI * 3) * (1 - k);
+        view.offTarget.set(dir[0] * jolt * 0.13, 0, dir[1] * jolt * 0.13);
+        view.off.copy(view.offTarget);
+        g.rotation.y = view.yaw + jolt * 0.1;
       },
       done: () => {
+        view.offTarget.set(0, 0, 0);
         g.rotation.y = view.yaw;
-        g.position.y = view.home.y;
       },
     });
   }
 
-  // Idle hint: the piece hops and flashes so it can be spotted even in a hole.
-  nudge(id) {
+  // Idle hint: the piece hops toward the side it can leave from.
+  nudge(id, dir) {
     const view = this.views.get(id);
-    if (!view || view.gone || view.attached) return;
+    if (!view || view.gone) return;
     const g = view.group;
     this.tween({
       key: `pos:${id}`,
-      dur: 0.55,
+      dur: 0.6,
       update: (k) => {
         const hop = Math.sin(k * Math.PI);
-        g.position.y = view.home.y + hop * 0.5;
+        g.position.y = view.home.y + hop * 0.3;
+        view.offTarget.set(dir[0] * hop * 0.3, 0, dir[1] * hop * 0.3);
         view.obj.setGlow(hop * 0.3);
       },
       done: () => {
         g.position.y = view.home.y;
+        view.offTarget.set(0, 0, 0);
         view.obj.setGlow(0);
       },
     });
   }
 
-  // Flies the removed pieces out. `goalTarget(goalIndex)` returns the client
-  // position of that goal's icon; `onGoalHit(goalIndex)` fires on arrival.
-  // Returns the time in seconds until the last piece is gone.
+  // Slides the freed pieces out of the side of the tower, all with the same
+  // acceleration so a row leaves as one block. Goal pieces then fly to their
+  // icon (`goalTarget(goalIndex)` is its client position, `onGoalHit` fires on
+  // arrival); the rest tumble off the edge. Returns the seconds until the last
+  // piece is gone.
   release(result, goalTarget, onGoalHit) {
-    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const [dx, dz] = result.dir;
+    const push = new THREE.Vector3(dx, 0, dz);
+    const reach = this.board.size + EXIT_MARGIN;
     let total = 0;
 
-    result.removed.forEach((piece, i) => {
+    for (const piece of result.removed) {
       const view = this.views.get(piece.id);
-      if (!view) return;
+      if (!view) continue;
       view.gone = true;
       this.cancel(`pos:${piece.id}`);
       this.cancel(`fade:${piece.id}`);
       const g = view.group;
-      this.scene.attach(g); // keep flying in world space while the tower rises
+      g.position.y = view.home.y;
+      const done = view.off.x * dx + view.off.z * dz; // already travelled in the preview
+      this.scene.attach(g); // keep moving in world space while the tower rises
 
       const hit = result.goalHits.find((h) => h.pieceId === piece.id);
       const start = g.position.clone();
-      const lifted = start.clone().addScaledVector(up, 1.0);
-      let end;
-      let endScale;
+      const travel = Math.max(0.2, this.board.exitDistance(piece, result.dir) + EXIT_MARGIN - done);
+      const slide = SLIDE_TIME * Math.sqrt(travel / reach);
+      const speed = (2 * travel) / slide;
+      const edge = start.clone().addScaledVector(push, travel);
+      const yaw0 = g.rotation.y;
+      const turn = Math.random() < 0.5 ? -1 : 1;
+      const flight = 0.5;
+
+      const remove = () => {
+        g.removeFromParent();
+        view.obj.dispose();
+        this.views.delete(piece.id);
+        if (hit) onGoalHit(hit.goalIndex);
+      };
+
+      let fly;
       if (hit) {
         const target = goalTarget(hit.goalIndex);
-        end = this.worldPointAt(target.x, target.y, this.distance * 0.55);
-        endScale = 0.2;
+        const end = this.worldPointAt(target.x, target.y, this.distance * 0.55);
+        const control = edge.clone().addScaledVector(push, speed * 0.12).addScaledVector(up, 1.4);
+        fly = (k) => {
+          const a = 1 - k;
+          g.position
+            .copy(edge)
+            .multiplyScalar(a * a)
+            .addScaledVector(control, 2 * a * k)
+            .addScaledVector(end, k * k);
+          g.scale.setScalar(lerp(1, 0.2, k));
+          g.rotation.y = yaw0 + turn * Math.PI * 2 * k;
+        };
       } else {
-        const side = this.toClient(start).x < this.canvasRect().left + this.width / 2 ? -1 : 1;
-        end = start
-          .clone()
-          .addScaledVector(right, side * this.board.size * 1.9)
-          .addScaledVector(up, 3 + Math.random() * 2);
-        endScale = 0.75;
+        const over = new THREE.Vector3(dz, 0, -dx); // axis that tips the piece over the edge
+        const q0 = g.quaternion.clone();
+        const roll = new THREE.Quaternion();
+        fly = (k) => {
+          const t = k * flight;
+          g.position.copy(edge).addScaledVector(push, speed * 0.55 * t);
+          g.position.y -= 0.5 * FALL_G * t * t;
+          g.quaternion.copy(q0).premultiply(roll.setFromAxisAngle(over, (1.4 + turn * 0.3) * k));
+          g.scale.setScalar(lerp(1, 0.55, k * k));
+        };
       }
-      const control = lifted.clone().lerp(end, 0.35).addScaledVector(up, 1.6);
-      const s0 = g.scale.x;
-      const yaw0 = g.rotation.y;
-      const spin = (Math.random() < 0.5 ? -1 : 1) * (hit ? Math.PI * 2 : Math.PI * 3);
-      const delay = i * 0.045;
-      const flight = hit ? 0.5 : 0.46;
 
       this.tween({
-        delay,
-        dur: 0.15,
-        ease: ease.outCubic,
-        update: (k) => {
-          g.position.lerpVectors(start, lifted, k);
-          g.scale.setScalar(lerp(s0, 1.18, k));
-        },
-        done: () => {
-          this.tween({
-            dur: flight,
-            ease: hit ? ease.inOutCubic : ease.inCubic,
-            update: (k) => {
-              const a = 1 - k;
-              g.position
-                .copy(lifted)
-                .multiplyScalar(a * a)
-                .addScaledVector(control, 2 * a * k)
-                .addScaledVector(end, k * k);
-              g.scale.setScalar(lerp(1.18, endScale, k));
-              g.rotation.y = yaw0 + spin * k;
-            },
-            done: () => {
-              g.removeFromParent();
-              view.obj.dispose();
-              this.views.delete(piece.id);
-              if (hit) onGoalHit(hit.goalIndex);
-            },
-          });
-        },
+        dur: slide,
+        update: (k) => g.position.copy(start).addScaledVector(push, travel * k * k),
+        done: () => this.tween({ dur: flight, ease: hit ? ease.inOutCubic : ease.linear, update: fly, done: remove }),
       });
-      total = Math.max(total, delay + 0.15 + flight);
-    });
+      total = Math.max(total, slide + flight);
+    }
+    this.pulled = new Set([...this.pulled].filter((id) => this.views.has(id) && !this.views.get(id).gone));
     return total;
   }
 
-  // ------------------------------------------------------------ picking ----
-
-  // Screen radius (CSS px) within which the magnet also catches a matching
-  // piece: a bit under half a grid cell as drawn on the top layer.
-  magnetRadius() {
-    const n = this.board ? this.board.size : 5;
-    const cell = (this.width * TOP_FACE_WIDTH) / (n * (Math.cos(YAW) + Math.sin(YAW)));
-    return cell * 0.42;
-  }
+  // --------------------------------------------------------- projection ----
 
   canvasRect() {
     return this.canvas.getBoundingClientRect();
@@ -425,11 +419,16 @@ export class GameScene {
     return this.raycaster.ray;
   }
 
-  pick(clientX, clientY) {
-    if (!this.board || this.attract) return null;
-    const { origin, direction } = this.setNdc(clientX, clientY);
-    const t = this.tower.position;
-    return this.board.raycast(origin.x - t.x, origin.y - t.y, origin.z - t.z, direction.x, direction.y, direction.z);
+  // How one grid step toward `dir` looks on screen, in CSS px.
+  dirOnScreen(dir) {
+    const from = this.towerClientPos();
+    const to = this.toClient(new THREE.Vector3(dir[0], 0, dir[1]));
+    return { x: to.x - from.x, y: to.y - from.y };
+  }
+
+  // Client position of the middle of the top layer.
+  towerClientPos() {
+    return this.toClient(new THREE.Vector3(0, 0, 0));
   }
 
   worldPointAt(clientX, clientY, distance) {
@@ -440,15 +439,6 @@ export class GameScene {
     const rect = this.canvasRect();
     const v = world.clone().project(this.camera);
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
-  }
-
-  // Client position of the top centre of a piece that is still in the tower.
-  pieceClientPos(id) {
-    const view = this.views.get(id);
-    if (!view) return null;
-    const world = view.home.clone().add(this.tower.position);
-    world.y += PIECE_H;
-    return this.toClient(world);
   }
 
   // -------------------------------------------------------------- icons ----
@@ -518,6 +508,13 @@ export class GameScene {
       else if (tw.done) finished.push(tw.done);
     }
     for (const done of finished) done();
+    const follow = 1 - Math.exp(-dt * PULL_FOLLOW);
+    for (const view of this.views.values()) {
+      if (view.gone) continue;
+      view.off.lerp(view.offTarget, follow);
+      view.group.position.x = view.home.x + view.off.x;
+      view.group.position.z = view.home.z + view.off.z;
+    }
     if (this.attract) this.tower.rotation.y = Math.sin(this.time * 0.45) * 0.3;
   }
 

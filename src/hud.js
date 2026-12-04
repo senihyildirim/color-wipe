@@ -117,26 +117,15 @@ export class Hud {
     this.setHandPath(null);
   }
 
-  // Loops the tutorial hand along the given client-space points.
+  // Loops the tutorial hand along the given client-space points, in order.
   setHandPath(points) {
     if (!points || !points.length) {
       this.hand = null;
       this.handEl.style.opacity = '0';
       return;
     }
-    // Chain the points nearest-neighbour from the left-most one.
-    const rest = [...points].sort((a, b) => a.x - b.x);
-    const path = [rest.shift()];
-    while (rest.length) {
-      const last = path[path.length - 1];
-      let best = 0;
-      for (let i = 1; i < rest.length; i++) {
-        if (Math.hypot(rest[i].x - last.x, rest[i].y - last.y) < Math.hypot(rest[best].x - last.x, rest[best].y - last.y)) best = i;
-      }
-      path.push(rest.splice(best, 1)[0]);
-    }
     const origin = this.frame.getBoundingClientRect();
-    const local = path.map((p) => ({ x: p.x - origin.left, y: p.y - origin.top }));
+    const local = points.map((p) => ({ x: p.x - origin.left, y: p.y - origin.top }));
     const lengths = [0];
     for (let i = 1; i < local.length; i++) {
       lengths.push(lengths[i - 1] + Math.hypot(local[i].x - local[i - 1].x, local[i].y - local[i - 1].y));
@@ -228,7 +217,7 @@ export class Hud {
   }
 
   showFail(goalsLeft) {
-    $('fail-text').textContent = `${goalsLeft} goal piece${goalsLeft === 1 ? '' : 's'} left. Catch every piece of the color in one swipe!`;
+    $('fail-text').textContent = `${goalsLeft} goal piece${goalsLeft === 1 ? '' : 's'} left. Pull toward the side that frees the most pieces!`;
     this.modals.fail.classList.add('show');
   }
 
