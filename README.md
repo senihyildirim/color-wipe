@@ -1,0 +1,33 @@
+# Color Wipe
+
+A small HTML5 puzzle demo. Swipe across every exposed piece of the magnet's
+color to pull them out of the tower together. Clear the goals before you run
+out of moves.
+
+**Play:** https://senihyildirim.github.io/color-wipe/
+
+Three levels: Easy, Medium and Hard.
+
+## Run locally
+
+The game is plain static files with no build step. ES modules do not load from
+`file://`, so start the small local server:
+
+```
+python serve.py
+```
+
+Then open http://localhost:8765.
+
+## Handy URLs
+
+- `?level=1` … `?level=3` starts a level directly.
+- `?sim=1` runs the level-tuning bot and prints how many swipes each level needs.
+
+## Credits
+
+- [three.js](https://threejs.org) (MIT), vendored in `vendor/three`.
+- [Fredoka](https://fonts.google.com/specimen/Fredoka) font (OFL), vendored in `vendor/fonts`.
+
+All models are generated in code (`src/models.js`) and all sounds are
+synthesized with WebAudio (`src/audio.js`).

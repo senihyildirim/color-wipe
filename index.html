@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#2a1752">
+  <meta name="description" content="Color Wipe: swipe across every car of the magnet color to pull them out of the tower together.">
+  <title>Color Wipe</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%236a3db3'/%3E%3Cpath d='M12 38c8-12 14 8 22-4s12 6 18-6' fill='none' stroke='%2317d2ea' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="preload" href="vendor/fonts/fredoka-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <div id="frame" class="in-menu">
+
+      <!-- Top HUD sits under the 3D canvas so collected pieces can fly onto it. -->
+      <div id="hud-top">
+        <div class="hud-top-row">
+          <div class="coin-pill"><i class="coin"></i><span id="coins">300</span></div>
+          <div class="gear-space"></div>
+        </div>
+        <div class="hud-panels">
+          <div class="panel moves">
+            <div class="label">MOVES</div>
+            <div id="moves">20</div>
+          </div>
+          <div class="panel goals">
+            <div class="label">GOALS</div>
+            <div id="goals" class="goal-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <canvas id="gl"></canvas>
+      <canvas id="fx"></canvas>
+
+      <div id="swipe-panel">
+        <svg viewBox="0 0 200 60" aria-hidden="true">
+          <path id="squiggle" class="squiggle" d="M8 36 C 36 12, 58 14, 86 30 S 138 50, 164 26 S 186 22, 192 28"/>
+          <path class="squiggle-core" d="M8 36 C 36 12, 58 14, 86 30 S 138 50, 164 26 S 186 22, 192 28"/>
+        </svg>
+        <div class="next-chip">NEXT<i id="next-dot"></i></div>
+      </div>
+
+      <button id="btn-settings" type="button" aria-label="Settings">
+        <svg viewBox="-12 -12 24 24" aria-hidden="true">
+          <g fill="currentColor">
+            <circle r="7.2"/>
+            <rect x="-2.1" y="-10.6" width="4.2" height="21.2" rx="1.2"/>
+            <rect x="-2.1" y="-10.6" width="4.2" height="21.2" rx="1.2" transform="rotate(45)"/>
+            <rect x="-2.1" y="-10.6" width="4.2" height="21.2" rx="1.2" transform="rotate(90)"/>
+            <rect x="-2.1" y="-10.6" width="4.2" height="21.2" rx="1.2" transform="rotate(135)"/>
+          </g>
+          <circle r="3.1" fill="#6236ad"/>
+        </svg>
+      </button>
+
+      <div id="hint"><span id="hint-text"></span></div>
+      <div id="hand" aria-hidden="true">
+        <svg viewBox="0 0 64 64">
+          <g fill="#fff" stroke="#4a2a8c" stroke-width="3" stroke-linejoin="round">
+            <rect x="12" y="30" width="38" height="30" rx="13"/>
+            <rect x="18" y="4" width="12" height="40" rx="6"/>
+          </g>
+          <rect x="19.5" y="26" width="9" height="20" fill="#fff"/>
+        </svg>
+      </div>
+
+      <section id="menu" class="screen">
+        <div class="menu-head">
+          <h1 class="logo"><span class="logo-color"><b>C</b><b>o</b><b>l</b><b>o</b><b>r</b></span><br>Wipe</h1>
+          <p class="tagline">Swipe the color. Clear the lot.</p>
+        </div>
+        <div class="level-list" id="level-list"></div>
+      </section>
+
+      <section id="modal-win" class="modal">
+        <div class="card">
+          <h2>LEVEL COMPLETE!</h2>
+          <p id="win-text">Nice swiping.</p>
+          <div class="reward"><i class="coin"></i><span id="win-reward">+50</span></div>
+          <button id="win-next" class="btn primary" type="button">NEXT LEVEL</button>
+          <button id="win-replay" class="btn secondary" type="button">REPLAY</button>
+          <button id="win-home" class="btn ghost" type="button">HOME</button>
+        </div>
+      </section>
+
+      <section id="modal-fail" class="modal">
+        <div class="card fail">
+          <h2>OUT OF MOVES</h2>
+          <p id="fail-text">So close! Catch every piece of the color in one swipe.</p>
+          <button id="fail-retry" class="btn primary" type="button">TRY AGAIN</button>
+          <button id="fail-home" class="btn ghost" type="button">HOME</button>
+        </div>
+      </section>
+
+      <section id="modal-settings" class="modal">
+        <div class="card">
+          <h2>PAUSED</h2>
+          <button id="set-resume" class="btn primary" type="button">RESUME</button>
+          <button id="set-sound" class="btn secondary" type="button">SOUND: ON</button>
+          <button id="set-restart" class="btn secondary" type="button">RESTART LEVEL</button>
+          <button id="set-home" class="btn ghost" type="button">HOME</button>
+        </div>
+      </section>
+
+      <div id="sim-report" class="modal"></div>
+      <div id="loading">Loading…</div>
+    </div>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
