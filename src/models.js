@@ -1,13 +1,13 @@
 // Procedural toy models: cars, metal-capped cylinders and rounded blocks.
 // Every piece is one vertex-coloured mesh (cylinders add a metal mesh), built
-// around the centre of its footprint with y = 0 at the bottom of its layer.
+// around the centre of its footprint with y = 0 on the floor plate of its layer.
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { COLORS, FADE_AMOUNT, FADE_COLOR, LAYER_H } from './config.js';
+import { COLORS, FADE_AMOUNT, FADE_COLOR, LAYER_H, PLATE_H } from './config.js';
 
-const PIECE_H = LAYER_H - 0.03;
+const PIECE_H = LAYER_H - PLATE_H - 0.03;
 const ENV_INTENSITY = 0.32;
 const GAP = 0.045; // margin between a piece and the edge of its cells
 

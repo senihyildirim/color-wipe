@@ -20,8 +20,10 @@ export const COLOR_LABELS = {
   pink: 'PINK',
 };
 
-// World units: one grid cell is 1 x 1, one tower layer is LAYER_H tall.
-export const LAYER_H = 0.6;
+// World units: one grid cell is 1 x 1, one tower layer is LAYER_H tall. The
+// bottom PLATE_H of every layer is the floor plate its pieces stand on.
+export const LAYER_H = 0.7;
+export const PLATE_H = 0.1;
 
 // Covered pieces are washed out toward this colour.
 export const FADE_COLOR = '#d9caf7';

@@ -41,19 +41,15 @@ export class Board {
     return id < 0 ? null : this.pieces[id];
   }
 
-  // A piece is exposed when nothing is left above any of its cells.
-  isExposed(piece) {
-    if (!piece.alive) return false;
-    for (const [x, z] of piece.cells) {
-      for (let layer = 0; layer < piece.layer; layer++) {
-        if (this.occ[this.index(layer, x, z)] >= 0) return false;
-      }
-    }
-    return true;
+  // Only the top layer is in play: a layer has to be emptied before the one
+  // below it can be pulled.
+  isActive(piece) {
+    return piece.alive && piece.layer === this.topLayer();
   }
 
-  exposedPieces() {
-    return this.pieces.filter((p) => this.isExposed(p));
+  activePieces() {
+    const top = this.topLayer();
+    return this.pieces.filter((p) => p.alive && p.layer === top);
   }
 
   // Highest layer that still has a piece; layerCount when the tower is empty.
@@ -66,13 +62,13 @@ export class Board {
     return this.goals.findIndex((g) => g.left > 0 && g.kind === piece.kind && g.color === piece.color);
   }
 
-  // What a pull of `color` toward `dir` ([dx, dz]) does. Every exposed piece of
-  // the colour gets the same push. A piece leaves when each of its cells has a
-  // free lane to the edge of its layer; pieces of the same colour that leave
-  // too do not count as obstacles, because they move out together.
+  // What a pull of `color` toward `dir` ([dx, dz]) does. Every piece of the
+  // colour in the top layer gets the same push. A piece leaves when each of its
+  // cells has a free lane to the edge of the layer; pieces of the same colour
+  // that leave too do not count as obstacles, because they move out together.
   pull(dir, color = this.current) {
     const [dx, dz] = dir;
-    const pushed = this.exposedPieces().filter((p) => p.color === color);
+    const pushed = this.activePieces().filter((p) => p.color === color);
     const moving = new Set(pushed.map((p) => p.id));
     const blocked = (p) => {
       for (const [cx, cz] of p.cells) {
@@ -130,16 +126,11 @@ export class Board {
   colorWeights() {
     const weights = new Map();
     for (const color of this.level.colors) weights.set(color, 0);
-    const top = this.topLayer();
     const free = this.level.colors.flatMap((color) => this.pullable(color));
     for (const p of free) {
-      // Pieces near the top count most, so the tower is peeled roughly layer by
-      // layer instead of asking for a piece at the bottom of a deep hole.
-      const depth = p.layer - top;
-      const reach = depth === 0 ? 1 : depth === 1 ? 0.45 : 0.12;
       // Colours that advance a goal come up a little more often.
       const bonus = this.goalIndexFor(p) >= 0 ? 2 : 0;
-      weights.set(p.color, weights.get(p.color) + (1 + bonus) * reach);
+      weights.set(p.color, weights.get(p.color) + 1 + bonus);
     }
     for (const [color, w] of weights) if (w === 0) weights.delete(color);
     return weights;
@@ -160,7 +151,7 @@ export class Board {
 
   // The magnet colour always has at least one piece that some pull frees.
   // `next` is chosen among colours that are free right now; pulling another
-  // colour out only opens more lanes, so it stays free.
+  // colour out of the layer only opens more lanes, so it stays free.
   advanceColor() {
     const weights = this.colorWeights();
     if (weights.size === 0) {
