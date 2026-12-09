@@ -20,14 +20,15 @@ export const COLOR_LABELS = {
   pink: 'PINK',
 };
 
-// World units: one grid cell is 1 x 1, one tower layer is LAYER_H tall. The
-// bottom PLATE_H of every layer is the floor plate its pieces stand on.
-export const LAYER_H = 0.7;
-export const PLATE_H = 0.1;
+// World units: one grid cell is 1 x 1, one tower layer is LAYER_H tall.
+export const LAYER_H = 0.6;
 
-// Covered pieces are washed out toward this colour.
-export const FADE_COLOR = '#d9caf7';
-export const FADE_AMOUNT = 0.74;
+// Pieces are washed out toward this grey. Covered pieces are almost fully
+// grey; exposed pieces below the top layer get a subtle wash per layer down.
+export const FADE_COLOR = '#a19fa8';
+export const COVERED_FADE = 0.93;
+export const EXPOSED_FADE_STEP = 0.07;
+export const EXPOSED_FADE_MAX = 0.28;
 
 export const STORAGE_KEY = 'colorwipe.save.v1';
 export const START_COINS = 300;

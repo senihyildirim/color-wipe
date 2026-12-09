@@ -1,10 +1,9 @@
 # Color Wipe
 
 A small HTML5 puzzle demo. Swipe toward one side of the tower to pull every
-piece of the magnet's color in the top layer that way. Pieces with a free lane
-slide out of that side together; the ones with something in the way stay stuck.
-A layer has to be emptied before the one under its floor plate comes into play.
-Clear the goals before you run out of moves.
+exposed piece of the magnet's color that way. Pieces with a free lane slide out
+of that side together; the ones with something in the way stay stuck. Clear the
+goals before you run out of moves.
 
 **Play:** https://senihyildirim.github.io/color-wipe/
 

@@ -1,13 +1,13 @@
 // Procedural toy models: cars, metal-capped cylinders and rounded blocks.
 // Every piece is one vertex-coloured mesh (cylinders add a metal mesh), built
-// around the centre of its footprint with y = 0 on the floor plate of its layer.
+// around the centre of its footprint with y = 0 at the bottom of its layer.
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { COLORS, FADE_AMOUNT, FADE_COLOR, LAYER_H, PLATE_H } from './config.js';
+import { COLORS, FADE_COLOR, LAYER_H } from './config.js';
 
-const PIECE_H = LAYER_H - PLATE_H - 0.03;
+const PIECE_H = LAYER_H - 0.03;
 const ENV_INTENSITY = 0.32;
 const GAP = 0.045; // margin between a piece and the edge of its cells
 
@@ -263,6 +263,7 @@ function metalMaterial() {
   return new THREE.MeshStandardMaterial({ color: '#e3e7ee', metalness: 1, roughness: 0.2, envMap: environmentMap });
 }
 
+// setFade(t) washes the piece toward FADE_COLOR by t (0 = full colour, 1 = flat grey).
 // Returns { group, setFade(t), setGlow(g), dispose() } for a piece record with
 // { shape, color, variant, flip, cells }.
 export function createPieceObject(piece) {
@@ -310,7 +311,7 @@ export function createPieceObject(piece) {
   let fade = 0;
   let glow = 0;
   const apply = () => {
-    const f = fade * FADE_AMOUNT;
+    const f = fade;
     for (const { material, base } of materials) {
       material.color.copy(base).multiplyScalar(1 - f);
       material.emissive.setRGB(

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/RoundedBoxGeometry.js';
-import { LAYER_H, PLATE_H } from './config.js';
+import { COVERED_FADE, EXPOSED_FADE_MAX, EXPOSED_FADE_STEP, LAYER_H } from './config.js';
 import { createPieceObject, iconPiece, setEnvironmentMap } from './models.js';
 
 const YAW = THREE.MathUtils.degToRad(28);
@@ -22,10 +22,6 @@ const EXIT_MARGIN = 0.35; // cells past the edge before a piece lets go
 const SLIDE_TIME = 0.4; // seconds for a piece that crosses the whole layer
 const FALL_G = 30; // world units / s^2 once a piece is off the tower
 
-const FLOOR_COLOR = '#7a4fd6';
-const FLOOR_LIP = 0.11; // how far a floor plate sticks out past the pieces
-const FLOOR_LEAVE_DELAY = 0.34; // seconds, so the last pieces slide off first
-
 export const ease = {
   linear: (t) => t,
   outCubic: (t) => 1 - (1 - t) ** 3,
@@ -35,6 +31,14 @@ export const ease = {
 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
+
+// How far a piece is washed toward grey. Covered pieces go almost fully grey;
+// exposed ones get only a light wash for every layer they sit below the top.
+function fadeFor(board, piece) {
+  if (!board.isExposed(piece)) return COVERED_FADE;
+  const depth = Math.max(0, piece.layer - board.topLayer());
+  return Math.min(depth * EXPOSED_FADE_STEP, EXPOSED_FADE_MAX);
+}
 
 export class GameScene {
   constructor(canvas) {
@@ -64,7 +68,6 @@ export class GameScene {
     this.pedestal = null;
     this.views = new Map();
     this.pulled = new Set(); // pieces currently shifted by the pull preview
-    this.floors = new Map(); // layer -> the plate its pieces stand on
     this.board = null;
     this.tweens = [];
     this.attract = false;
@@ -138,8 +141,6 @@ export class GameScene {
     }
     this.views.clear();
     this.pulled = new Set();
-    for (const floor of this.floors.values()) this.disposeFloor(floor);
-    this.floors.clear();
     if (this.pedestal) {
       this.pedestal.removeFromParent();
       this.pedestal.traverse((o) => {
@@ -165,8 +166,8 @@ export class GameScene {
       const zs = piece.cells.map((c) => c[1]);
       const cx = (Math.min(...xs) + Math.max(...xs) + 1) / 2 - n / 2;
       const cz = (Math.min(...zs) + Math.max(...zs) + 1) / 2 - n / 2;
-      obj.group.position.set(cx, -(piece.layer + 1) * LAYER_H + PLATE_H, cz);
-      const fade = board.isActive(piece) ? 0 : 1;
+      obj.group.position.set(cx, -(piece.layer + 1) * LAYER_H, cz);
+      const fade = fadeFor(board, piece);
       obj.setFade(fade);
       this.tower.add(obj.group);
       this.views.set(piece.id, {
@@ -181,14 +182,6 @@ export class GameScene {
         offTarget: new THREE.Vector3(),
         gone: false,
       });
-    }
-
-    // Layers below the one in play keep their floor: it is what separates them.
-    for (let layer = board.topLayer(); layer < board.layerCount; layer++) {
-      const floor = this.buildFloor(n);
-      floor.position.y = -(layer + 1) * LAYER_H + PLATE_H / 2;
-      this.tower.add(floor);
-      this.floors.set(layer, floor);
     }
 
     this.pedestal = this.buildPedestal(n, board.layerCount);
@@ -208,33 +201,8 @@ export class GameScene {
           update: (k) => view.group.scale.setScalar(Math.max(0.001, k)),
         });
       }
-      for (const [layer, floor] of this.floors) {
-        floor.scale.setScalar(0.001);
-        this.tween({
-          delay: (board.layerCount - 1 - layer) * 0.07,
-          dur: 0.3,
-          ease: ease.outCubic,
-          update: (k) => floor.scale.setScalar(Math.max(0.001, k)),
-        });
-      }
     }
     return intro ? board.layerCount * 0.07 + 0.55 : 0;
-  }
-
-  buildFloor(n) {
-    const floor = new THREE.Mesh(
-      new RoundedBoxGeometry(n + FLOOR_LIP * 2, PLATE_H, n + FLOOR_LIP * 2, 3, 0.04),
-      new THREE.MeshStandardMaterial({ color: FLOOR_COLOR, roughness: 0.55, envMap: this.envMap, envMapIntensity: 0.3, transparent: true }),
-    );
-    floor.castShadow = true;
-    floor.receiveShadow = true;
-    return floor;
-  }
-
-  disposeFloor(floor) {
-    floor.removeFromParent();
-    floor.geometry.dispose();
-    floor.material.dispose();
   }
 
   buildPedestal(n, layers) {
@@ -259,8 +227,8 @@ export class GameScene {
   refreshExposure() {
     for (const view of this.views.values()) {
       if (view.gone) continue;
-      const target = this.board.isActive(view.piece) ? 0 : 1;
-      if (target === view.fadeTarget) continue;
+      const target = fadeFor(this.board, view.piece);
+      if (Math.abs(target - view.fadeTarget) < 1e-4) continue;
       view.fadeTarget = target;
       const from = view.fade;
       this.tween({
@@ -276,31 +244,13 @@ export class GameScene {
     }
   }
 
-  // The layer in play moved down: the floors of the emptied layers lift away
-  // once the last pieces have slid off them, then the tower rises.
   setTopLayer(layer) {
     const target = Math.min(layer, this.board.layerCount) * LAYER_H;
     if (Math.abs(target - this.tower.position.y) < 1e-4) return;
-    for (const [index, floor] of this.floors) {
-      if (index >= layer) continue;
-      this.floors.delete(index);
-      const y0 = floor.position.y;
-      this.tween({
-        delay: FLOOR_LEAVE_DELAY,
-        dur: 0.28,
-        ease: ease.outCubic,
-        update: (k) => {
-          floor.position.y = y0 + 0.25 * k;
-          floor.scale.setScalar(1 + 0.06 * k);
-          floor.material.opacity = 1 - k;
-        },
-        done: () => this.disposeFloor(floor),
-      });
-    }
     const from = this.tower.position.y;
     this.tween({
       key: 'rise',
-      delay: FLOOR_LEAVE_DELAY + 0.16,
+      delay: 0.22,
       dur: 0.5,
       ease: ease.inOutCubic,
       update: (k) => {
